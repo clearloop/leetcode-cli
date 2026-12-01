@@ -34,7 +34,7 @@ anyhow = "1.0.102"
 clap_complete = "4.6"
 thiserror = "2.0.18"
 unicode-width = "0.2"
-notify = "8.2.0"
+notify = "9.0.0"
 aes = "0.9"
 cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 pbkdf2 = "0.13"
@@ -53,4 +53,4 @@ features = ["gzip", "json", "native-tls"]
 pym = ["pyo3"]
 
 [target.'cfg(target_family = "unix")'.dependencies]
-nix = { version = "0.31.3", features = ["signal"] }
+nix = { version = "0.32.0", features = ["signal"] }
