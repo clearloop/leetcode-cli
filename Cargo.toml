@@ -49,8 +49,14 @@ version = "0.13.4"
 default-features = false
 features = ["gzip", "json", "native-tls"]
 
+[workspace.dependencies]
+pyo3-build-config = "0.30"
+
+[build-dependencies]
+pyo3-build-config = { workspace = true, optional = true }
+
 [features]
-pym = ["pyo3"]
+pym = ["pyo3", "dep:pyo3-build-config"]
 
 [target.'cfg(target_family = "unix")'.dependencies]
 nix = { version = "0.31.3", features = ["signal"] }
