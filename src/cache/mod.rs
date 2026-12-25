@@ -7,7 +7,7 @@ use self::models::*;
 use self::schemas::{problems::dsl::*, tags::dsl::*};
 use self::sql::*;
 use crate::helper::test_cases_path;
-use crate::{config::Config, err::Error, plugins::LeetCode};
+use crate::{err::Error, plugins::LeetCode};
 use anyhow::anyhow;
 use colored::Colorize;
 use diesel::prelude::*;
@@ -34,9 +34,12 @@ pub enum Run {
 pub struct Cache(pub LeetCode);
 
 impl Cache {
-    /// Ref to sqlite connection
+    /// Connect to the cache, creating the file and its tables when missing
     fn conn(&self) -> Result<SqliteConnection, Error> {
-        Ok(conn(self.0.conf.storage.cache()?))
+        let mut c = conn(self.0.conf.storage.cache()?);
+        diesel::sql_query(CREATE_PROBLEMS_IF_NOT_EXISTS).execute(&mut c)?;
+        diesel::sql_query(CREATE_TAGS_IF_NOT_EXISTS).execute(&mut c)?;
+        Ok(c)
     }
 
     /// Clean cache
@@ -51,7 +54,7 @@ impl Cache {
     }
 
     pub fn update_after_ac(self, rid: i32) -> Result<(), Error> {
-        let mut c = conn(self.0.conf.storage.cache()?);
+        let mut c = self.conn()?;
         let target = problems.filter(id.eq(rid));
         diesel::update(target)
             .set(status.eq("ac"))
@@ -390,11 +393,9 @@ impl Cache {
 
     /// New cache
     pub fn new() -> Result<Self, Error> {
-        let conf = Config::locate()?;
-        let mut c = conn(conf.storage.cache()?);
-        diesel::sql_query(CREATE_PROBLEMS_IF_NOT_EXISTS).execute(&mut c)?;
-        diesel::sql_query(CREATE_TAGS_IF_NOT_EXISTS).execute(&mut c)?;
+        let cache = Cache(LeetCode::new()?);
+        cache.conn()?;
 
-        Ok(Cache(LeetCode::new()?))
+        Ok(cache)
     }
 }
