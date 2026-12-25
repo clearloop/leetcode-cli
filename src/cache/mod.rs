@@ -17,9 +17,9 @@ use serde_json::Value;
 use std::{collections::HashMap, time::Duration};
 
 /// Delay before the first verdict request, doubled after each one
-const VERIFY_DELAY: Duration = Duration::from_millis(500);
+const VERIFY_DELAY: Duration = Duration::from_millis(100);
 /// Longest delay between two verdict requests
-const VERIFY_MAX_DELAY: Duration = Duration::from_secs(4);
+const VERIFY_MAX_DELAY: Duration = Duration::from_millis(500);
 /// Time allowed for a verdict
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(120);
 
