@@ -14,7 +14,14 @@ use diesel::prelude::*;
 use reqwest::Response;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
+
+/// Delay before the first verdict request, doubled after each one
+const VERIFY_DELAY: Duration = Duration::from_millis(500);
+/// Longest delay between two verdict requests
+const VERIFY_MAX_DELAY: Duration = Duration::from_secs(4);
+/// Time allowed for a verdict
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// sqlite connection
 pub fn conn(p: String) -> SqliteConnection {
@@ -351,18 +358,20 @@ impl Cache {
         Ok((json, [url, conf.sys.urls.problem(&p.slug)]))
     }
 
-    /// TODO: The real delay
-    async fn recur_verify(&self, rid: String) -> Result<VerifyResult, Error> {
-        use std::time::Duration;
-
+    /// Poll the judge until it has a verdict for `rid`
+    async fn recur_verify(&self, rid: &str) -> Result<VerifyResult, Error> {
         trace!("Run verify recursion...");
-        std::thread::sleep(Duration::from_micros(3000));
-
-        let json: VerifyResult = self
-            .resp_to_json(self.clone().0.verify_result(rid.clone()).await?)
-            .await?;
-
-        Ok(json)
+        let mut delay = VERIFY_DELAY;
+        loop {
+            tokio::time::sleep(delay).await;
+            let res: VerifyResult = self
+                .resp_to_json(self.clone().0.verify_result(rid.to_string()).await?)
+                .await?;
+            if res.state == "SUCCESS" {
+                return Ok(res);
+            }
+            delay = (delay * 2).min(VERIFY_MAX_DELAY);
+        }
     }
 
     /// Exec problem filter —— Test or Submit
@@ -402,13 +411,19 @@ impl Cache {
             return Err(Error::CookieError);
         }
 
-        let mut res: VerifyResult = VerifyResult::default();
-        while res.state != "SUCCESS" {
-            res = match run {
-                Run::Test => self.recur_verify(run_res.interpret_id.clone()).await?,
-                Run::Submit => self.recur_verify(run_res.submission_id.to_string()).await?,
-            };
-        }
+        let rid = match run {
+            Run::Test => run_res.interpret_id,
+            Run::Submit => run_res.submission_id.to_string(),
+        };
+        let mut res = tokio::time::timeout(VERIFY_TIMEOUT, self.recur_verify(&rid))
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "LeetCode returned no verdict within {} seconds, \
+                     the code was sent and may still be judged: {refer}",
+                    VERIFY_TIMEOUT.as_secs()
+                )
+            })??;
         trace!("Recur verify result {:#?}", res);
 
         res.name = json.get("name").ok_or(Error::NoneError)?.to_string();
