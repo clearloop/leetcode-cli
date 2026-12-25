@@ -91,17 +91,7 @@ impl PickArgs {
         }
         .ok_or_else(|| anyhow::anyhow!("No problem matches the given filters"))?;
 
-        let r = cache.get_question(fid).await;
-
-        match r {
-            Ok(q) => println!("{}", q.desc()),
-            Err(e) => {
-                eprintln!("{:?}", e);
-                if let Error::Reqwest(_) = e {
-                    Box::pin(self.run()).await?;
-                }
-            }
-        }
+        println!("{}", cache.get_question(fid).await?.desc());
 
         Ok(())
     }
