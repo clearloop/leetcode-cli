@@ -62,6 +62,9 @@ impl EditArgs {
 
             let question: Question = qr?;
 
+            if let Some(parent) = Path::new(&path).parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             let mut file_code = File::create(&path)?;
             let question_desc = question.desc_comment(&conf) + "\n";
 
