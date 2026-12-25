@@ -4,7 +4,7 @@ leetcode-cli talks to LeetCode as you, so it needs your session cookies. There a
 
 ## 1. Automatic (Chrome)
 
-If `csrf` and `session` are both empty in `leetcode.toml`, leetcode-cli reads the cookies straight from **Chrome's** cookie store for the configured `site`. Just sign in to LeetCode in Chrome and run any command — there is nothing else to set up.
+If `csrf` and `session` are both empty in `leetcode.toml`, leetcode-cli reads the cookies straight from **Chrome's** cookie store for the configured `site`. Just sign in to LeetCode in Chrome and run any command — there is nothing else to set up. With several Chrome profiles, the `Default` profile is tried first, then `Profile 1`, `Profile 2` and so on; the first one signed in to LeetCode is used.
 
 This is the only automatic path, and it is Chrome-only. It works on **macOS and Linux**; on **Windows** Chrome's cookie encryption isn't read automatically yet, so use the manual setup below. The same applies if you use a different browser, or Chrome's cookie store can't be read.
 
