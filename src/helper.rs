@@ -144,13 +144,17 @@ mod html {
             let sub_re = regex::Regex::new(r"<sub>(?P<num>[0-9]*)</sub>").unwrap();
 
             let res = sup_re.replace_all(self, |cap: &Captures| {
-                let num: u8 = cap["num"].to_string().parse().unwrap();
-                superscript(num)
+                cap["num"]
+                    .bytes()
+                    .map(|d| superscript(d - b'0'))
+                    .collect::<String>()
             });
 
             let res = sub_re.replace_all(&res, |cap: &Captures| {
-                let num: u8 = cap["num"].to_string().parse().unwrap();
-                subscript(num)
+                cap["num"]
+                    .bytes()
+                    .map(|d| subscript(d - b'0'))
+                    .collect::<String>()
             });
 
             let frag = Html::parse_fragment(&res);
