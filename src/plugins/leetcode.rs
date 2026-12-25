@@ -317,7 +317,24 @@ mod req {
                 Mode::Post => client.post(&self.url).json(&self.json),
             };
 
-            Ok(req.headers(headers).send().await?)
+            let resp = req.headers(headers).send().await?;
+            // Cloudflare sets this header on its challenge pages, which only a
+            // browser can answer.
+            if resp
+                .headers()
+                .get("cf-mitigated")
+                .is_some_and(|v| v == "challenge")
+            {
+                return Err(anyhow::anyhow!(
+                    "Cloudflare blocked the request to {} with a browser challenge. \
+                     Your cookies may still be valid: wait a few minutes and try again, \
+                     or submit the solution in the browser.",
+                    self.url
+                )
+                .into());
+            }
+
+            Ok(resp)
         }
     }
 }
