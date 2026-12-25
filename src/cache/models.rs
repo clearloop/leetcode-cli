@@ -33,6 +33,14 @@ pub struct Problem {
 }
 
 impl Problem {
+    /// Refuse the categories whose questions can't be picked, edited or judged
+    pub fn ensure_supported(&self) -> crate::Result<()> {
+        if matches!(self.category.as_str(), "database" | "shell") {
+            return Err(anyhow::anyhow!("No support for database and shell questions yet").into());
+        }
+        Ok(())
+    }
+
     fn display_level(&self) -> &str {
         match self.level {
             1 => "Easy",
@@ -302,6 +310,14 @@ impl std::fmt::Display for VerifyResult {
             _ => self.expected.expected_code_answer.join("↩ "),
         };
 
+        // Only a submission names the case it stopped at.
+        let failed_input = if self.submit.last_testcase.is_empty() {
+            &self.data_input
+        } else {
+            &self.submit.last_testcase
+        }
+        .replace('\n', "↩ ");
+
         debug!("{:#?}", self);
 
         match &self.status.status_code {
@@ -437,19 +453,27 @@ impl std::fmt::Display for VerifyResult {
                 "\n{}\n\n{}{}\n",
                 self.status.status_msg.yellow().bold(),
                 "Last case:".after_spaces(5).dimmed(),
-                self.data_input.replace('\n', "↩ "),
+                failed_input,
             )?,
             // Output Timeout Exceeded
             //
             // TODO: 13 and 14 might have some different,
             // if anybody reach this, welcome to fix this!
-            13 | 14 => write!(f, "\n{}\n", self.status.status_msg.yellow().bold(),)?,
+            13 | 14 => write!(
+                f,
+                "\n{}\n\n{}{}\n",
+                self.status.status_msg.yellow().bold(),
+                "Last case:".after_spaces(5).dimmed(),
+                failed_input,
+            )?,
             // Runtime error
             15 => write!(
                 f,
-                "\n{}\n{}\n'",
+                "\n{}\n{}\n\n{}{}\n",
                 self.status.status_msg.red().bold(),
-                self.status.runtime_error
+                self.status.runtime_error,
+                "Last case:".after_spaces(5).dimmed(),
+                failed_input,
             )?,
             // Compile Error
             20 => write!(

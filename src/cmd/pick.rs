@@ -44,7 +44,7 @@ impl PickArgs {
     /// `pick` handler
     pub async fn run(&self) -> Result<(), Error> {
         use crate::cache::Cache;
-        use rand::RngExt;
+        use rand::seq::IndexedRandom;
 
         let cache = Cache::new()?;
         let mut problems = cache.get_problems()?;
@@ -82,26 +82,16 @@ impl PickArgs {
 
         let fid = if let Some(ref quesname) = self.name {
             // check for name specified, or closest name
-            closest_named_problem(&problems, quesname).unwrap_or(1)
+            closest_named_problem(&problems, quesname)
         } else {
-            self.id.or(daily_id).unwrap_or_else(|| {
-                // Pick random without specify id
-                let problem = &problems[rand::rng().random_range(0..problems.len())];
-                problem.fid
-            })
-        };
-
-        let r = cache.get_question(fid).await;
-
-        match r {
-            Ok(q) => println!("{}", q.desc()),
-            Err(e) => {
-                eprintln!("{:?}", e);
-                if let Error::Reqwest(_) = e {
-                    Box::pin(self.run()).await?;
-                }
-            }
+            // Pick random without specify id
+            self.id
+                .or(daily_id)
+                .or_else(|| problems.choose(&mut rand::rng()).map(|problem| problem.fid))
         }
+        .ok_or_else(|| anyhow::anyhow!("No problem matches the given filters"))?;
+
+        println!("{}", cache.get_question(fid).await?.desc());
 
         Ok(())
     }

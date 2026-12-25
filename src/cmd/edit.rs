@@ -48,7 +48,6 @@ impl EditArgs {
         // condition language
         if let Some(ref lang) = self.lang {
             conf.code.lang = lang.clone();
-            conf.sync()?;
         }
 
         let lang = &conf.code.lang;
@@ -62,68 +61,56 @@ impl EditArgs {
 
             let question: Question = qr?;
 
+            let def = question
+                .defs
+                .0
+                .iter()
+                .find(|d| d.value == *lang)
+                .ok_or_else(|| {
+                    anyhow!("This question doesn't support {lang}, please try another")
+                })?;
+
+            if let Some(parent) = Path::new(&path).parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             let mut file_code = File::create(&path)?;
-            let question_desc = question.desc_comment(&conf) + "\n";
 
-            let test_path = crate::helper::test_cases_path(&problem)?;
-
-            let mut flag = false;
-            for d in question.defs.0 {
-                if d.value == *lang {
-                    flag = true;
-                    if conf.code.comment_problem_desc {
-                        file_code.write_all(p_desc_comment.as_bytes())?;
-                        file_code.write_all(question_desc.as_bytes())?;
-                    }
-                    if let Some(inject_before) = &conf.code.inject_before {
-                        for line in inject_before {
-                            file_code.write_all((line.to_string() + "\n").as_bytes())?;
-                        }
-                    }
-                    if conf.code.edit_code_marker {
-                        file_code.write_all(
-                            (conf.code.comment_leading.clone()
-                                + " "
-                                + &conf.code.start_marker
-                                + "\n")
-                                .as_bytes(),
-                        )?;
-                    }
-                    file_code.write_all((d.code.to_string() + "\n").as_bytes())?;
-                    if conf.code.edit_code_marker {
-                        file_code.write_all(
-                            (conf.code.comment_leading.clone()
-                                + " "
-                                + &conf.code.end_marker
-                                + "\n")
-                                .as_bytes(),
-                        )?;
-                    }
-                    if let Some(inject_after) = &conf.code.inject_after {
-                        for line in inject_after {
-                            file_code.write_all((line.to_string() + "\n").as_bytes())?;
-                        }
-                    }
-
-                    if test_flag {
-                        let mut file_tests = File::create(&test_path)?;
-                        file_tests.write_all(question.all_cases.as_bytes())?;
-                    }
+            if conf.code.comment_problem_desc {
+                file_code.write_all(p_desc_comment.as_bytes())?;
+                file_code.write_all((question.desc_comment(&conf) + "\n").as_bytes())?;
+            }
+            if let Some(inject_before) = &conf.code.inject_before {
+                for line in inject_before {
+                    file_code.write_all((line.to_string() + "\n").as_bytes())?;
+                }
+            }
+            if conf.code.edit_code_marker {
+                file_code.write_all(
+                    (conf.code.comment_leading.clone() + " " + &conf.code.start_marker + "\n")
+                        .as_bytes(),
+                )?;
+            }
+            file_code.write_all((def.code.to_string() + "\n").as_bytes())?;
+            if conf.code.edit_code_marker {
+                file_code.write_all(
+                    (conf.code.comment_leading.clone() + " " + &conf.code.end_marker + "\n")
+                        .as_bytes(),
+                )?;
+            }
+            if let Some(inject_after) = &conf.code.inject_after {
+                for line in inject_after {
+                    file_code.write_all((line.to_string() + "\n").as_bytes())?;
                 }
             }
 
-            // if language is not found in the list of supported languges clean up files
-            if !flag {
-                std::fs::remove_file(&path)?;
-
-                if test_flag {
-                    std::fs::remove_file(&test_path)?;
-                }
-
-                return Err(
-                    anyhow!("This question doesn't support {lang}, please try another").into(),
-                );
+            if test_flag {
+                let mut file_tests = File::create(crate::helper::test_cases_path(&problem)?)?;
+                file_tests.write_all(question.all_cases.as_bytes())?;
             }
+        }
+
+        if let Some(ref lang) = self.lang {
+            crate::Config::persist_lang(lang)?;
         }
 
         // Get arguments of the editor

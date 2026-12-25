@@ -8,7 +8,17 @@
 use crate::{Error, Result};
 use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
 use diesel::{prelude::*, sql_query, sql_types, sqlite::SqliteConnection};
-use std::{collections::HashMap, fmt::Display, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fmt::Display,
+    path::{Path, PathBuf},
+};
+
+/// Path of the cookie DB inside a profile
+#[cfg(not(target_os = "windows"))]
+const COOKIE_DB: &str = "Cookies";
+#[cfg(target_os = "windows")]
+const COOKIE_DB: &str = "Network/Cookies";
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -60,13 +70,52 @@ struct CookieRow {
     encrypted_value: Vec<u8>,
 }
 
-/// Read Chrome's cookie DB for `domain` and decrypt the matching values.
+/// Read the LeetCode cookies for `domain` from the first Chrome profile that
+/// holds both of them.
 fn chrome_cookies(domain: &str) -> Result<HashMap<String, String>> {
-    let db = cookie_db_path().ok_or(Error::CookieNotFound)?;
+    let dbs = cookie_dbs();
+    if dbs.is_empty() {
+        return Err(Error::CookieNotFound);
+    }
 
+    let key = encryption_key()?;
+    for db in dbs {
+        let jar = read_cookies(&db, domain, &key)?;
+        if jar.contains_key("csrftoken") && jar.contains_key("LEETCODE_SESSION") {
+            return Ok(jar);
+        }
+    }
+    Err(Error::CookieNotFound)
+}
+
+/// Cookie DBs of every profile, `Default` first, then `Profile *` by name.
+fn cookie_dbs() -> Vec<PathBuf> {
+    let mut dbs = vec![];
+    for dir in user_data_dirs() {
+        let mut profiles: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("Profile "))
+            .map(|e| e.path())
+            .collect();
+        profiles.sort();
+        profiles.insert(0, dir.join("Default"));
+        dbs.extend(
+            profiles
+                .into_iter()
+                .map(|p| p.join(COOKIE_DB))
+                .filter(|p| p.exists()),
+        );
+    }
+    dbs
+}
+
+/// Read one cookie DB for `domain` and decrypt the matching values.
+fn read_cookies(db: &Path, domain: &str, key: &[u8]) -> Result<HashMap<String, String>> {
     // Chrome keeps the DB locked while running; read from a snapshot copy.
     let tmp = std::env::temp_dir().join(format!("leetcode-cli-{}.sqlite", std::process::id()));
-    std::fs::copy(&db, &tmp)?;
+    std::fs::copy(db, &tmp)?;
     let mut conn = SqliteConnection::establish(&tmp.to_string_lossy())
         .map_err(|e| anyhow::anyhow!("open chrome cookies: {e}"))?;
     let rows: Vec<CookieRow> =
@@ -77,11 +126,10 @@ fn chrome_cookies(domain: &str) -> Result<HashMap<String, String>> {
     drop(conn);
     let _ = std::fs::remove_file(&tmp);
 
-    let key = encryption_key()?;
     let mut jar = HashMap::new();
     for row in rows {
         if (row.name == "csrftoken" || row.name == "LEETCODE_SESSION")
-            && let Ok(value) = decrypt(&row.encrypted_value, &key)
+            && let Ok(value) = decrypt(&row.encrypted_value, key)
         {
             jar.insert(row.name, value);
         }
@@ -123,9 +171,11 @@ fn derive(password: &[u8], iterations: u32) -> Vec<u8> {
 }
 
 #[cfg(target_os = "macos")]
-fn cookie_db_path() -> Option<PathBuf> {
-    let p = dirs::home_dir()?.join("Library/Application Support/Google/Chrome/Default/Cookies");
-    p.exists().then_some(p)
+fn user_data_dirs() -> Vec<PathBuf> {
+    dirs::home_dir()
+        .map(|d| d.join("Library/Application Support/Google/Chrome"))
+        .into_iter()
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -149,12 +199,10 @@ fn encryption_key() -> Result<Vec<u8>> {
 }
 
 #[cfg(target_os = "linux")]
-fn cookie_db_path() -> Option<PathBuf> {
-    let cfg = dirs::config_dir()?;
-    ["google-chrome", "chromium"]
-        .iter()
-        .map(|b| cfg.join(b).join("Default/Cookies"))
-        .find(|p| p.exists())
+fn user_data_dirs() -> Vec<PathBuf> {
+    dirs::config_dir()
+        .map(|d| vec![d.join("google-chrome"), d.join("chromium")])
+        .unwrap_or_default()
 }
 
 #[cfg(target_os = "linux")]
@@ -171,9 +219,11 @@ fn encryption_key() -> Result<Vec<u8>> {
 }
 
 #[cfg(target_os = "windows")]
-fn cookie_db_path() -> Option<PathBuf> {
-    let p = dirs::data_local_dir()?.join("Google/Chrome/User Data/Default/Network/Cookies");
-    p.exists().then_some(p)
+fn user_data_dirs() -> Vec<PathBuf> {
+    dirs::data_local_dir()
+        .map(|d| d.join("Google/Chrome/User Data"))
+        .into_iter()
+        .collect()
 }
 
 #[cfg(target_os = "windows")]
@@ -187,8 +237,8 @@ fn encryption_key() -> Result<Vec<u8>> {
 // for headless installations stub functions are defined
 // can add to stubs with cfg(any(...))
 #[cfg(target_os = "android")]
-fn cookie_db_path() -> Option<PathBuf> {
-    None
+fn user_data_dirs() -> Vec<PathBuf> {
+    vec![]
 }
 
 #[cfg(target_os = "android")]

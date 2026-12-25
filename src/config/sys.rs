@@ -4,7 +4,13 @@
 
 use serde::{Deserialize, Serialize};
 
-const CATEGORIES: [&str; 4] = ["algorithms", "concurrency", "database", "shell"];
+const CATEGORIES: [&str; 5] = [
+    "algorithms",
+    "concurrency",
+    "database",
+    "javascript",
+    "shell",
+];
 
 // TODO: find a better solution.
 fn categories() -> Vec<String> {

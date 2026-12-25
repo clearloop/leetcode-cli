@@ -7,14 +7,21 @@ use self::models::*;
 use self::schemas::{problems::dsl::*, tags::dsl::*};
 use self::sql::*;
 use crate::helper::test_cases_path;
-use crate::{config::Config, err::Error, plugins::LeetCode};
+use crate::{err::Error, plugins::LeetCode};
 use anyhow::anyhow;
 use colored::Colorize;
 use diesel::prelude::*;
 use reqwest::Response;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
+
+/// Delay before the first verdict request, doubled after each one
+const VERIFY_DELAY: Duration = Duration::from_millis(100);
+/// Longest delay between two verdict requests
+const VERIFY_MAX_DELAY: Duration = Duration::from_millis(500);
+/// Time allowed for a verdict
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// sqlite connection
 pub fn conn(p: String) -> SqliteConnection {
@@ -34,9 +41,12 @@ pub enum Run {
 pub struct Cache(pub LeetCode);
 
 impl Cache {
-    /// Ref to sqlite connection
+    /// Connect to the cache, creating the file and its tables when missing
     fn conn(&self) -> Result<SqliteConnection, Error> {
-        Ok(conn(self.0.conf.storage.cache()?))
+        let mut c = conn(self.0.conf.storage.cache()?);
+        diesel::sql_query(CREATE_PROBLEMS_IF_NOT_EXISTS).execute(&mut c)?;
+        diesel::sql_query(CREATE_TAGS_IF_NOT_EXISTS).execute(&mut c)?;
+        Ok(c)
     }
 
     /// Clean cache
@@ -51,7 +61,7 @@ impl Cache {
     }
 
     pub fn update_after_ac(self, rid: i32) -> Result<(), Error> {
-        let mut c = conn(self.0.conf.storage.cache()?);
+        let mut c = self.conn()?;
         let target = problems.filter(id.eq(rid));
         diesel::update(target)
             .set(status.eq("ac"))
@@ -98,9 +108,29 @@ impl Cache {
             parser::problem(&mut ps, json).ok_or(Error::NoneError)?;
         }
 
-        diesel::replace_into(problems)
-            .values(&ps)
-            .execute(&mut self.conn()?)?;
+        // `desc` is absent from the update: the list API does not return it, and
+        // the row may hold one that `get_question` has already downloaded.
+        self.conn()?.transaction::<_, Error, _>(|c| {
+            for p in &ps {
+                diesel::insert_into(problems)
+                    .values(p)
+                    .on_conflict(id)
+                    .do_update()
+                    .set((
+                        category.eq(&p.category),
+                        fid.eq(p.fid),
+                        level.eq(p.level),
+                        locked.eq(p.locked),
+                        name.eq(&p.name),
+                        percent.eq(p.percent),
+                        slug.eq(&p.slug),
+                        starred.eq(p.starred),
+                        status.eq(&p.status),
+                    ))
+                    .execute(c)?;
+            }
+            Ok(())
+        })?;
 
         Ok(ps)
     }
@@ -108,9 +138,7 @@ impl Cache {
     /// Get problem
     pub fn get_problem(&self, rfid: i32) -> Result<Problem, Error> {
         let p: Problem = problems.filter(fid.eq(rfid)).first(&mut self.conn()?)?;
-        if p.category != "algorithms" {
-            return Err(anyhow!("No support for database and shell questions yet").into());
-        }
+        p.ensure_supported()?;
 
         Ok(p)
     }
@@ -120,9 +148,7 @@ impl Cache {
         let p: Problem = problems
             .filter(name.eq(problem_name))
             .first(&mut self.conn()?)?;
-        if p.category != "algorithms" {
-            return Err(anyhow!("No support for database and shell questions yet").into());
-        }
+        p.ensure_supported()?;
         Ok(p.fid)
     }
 
@@ -163,9 +189,7 @@ impl Cache {
             "is on the run...".dimmed()
         );
 
-        if target.category != "algorithms" {
-            return Err(anyhow!("No support for database and shell questions yet").into());
-        }
+        target.ensure_supported()?;
 
         let mut rdesc = Question::default();
         if !target.desc.is_empty() {
@@ -203,31 +227,37 @@ impl Cache {
 
     pub async fn get_tagged_questions(self, rslug: &str) -> Result<Vec<String>, Error> {
         trace!("Geting {} questions...", rslug);
-        let ids: Vec<String>;
-        let rtag = tags
-            .filter(tag.eq(rslug.to_string()))
-            .first::<Tag>(&mut self.conn()?);
-        if let Ok(t) = rtag {
-            trace!("Got {} questions from local cache...", rslug);
-            ids = serde_json::from_str(&t.refs)?;
-        } else {
-            ids = parser::tags(
-                self.clone()
-                    .0
-                    .get_question_ids_by_tag(rslug)
-                    .await?
-                    .json()
-                    .await?,
-            )
-            .ok_or(Error::NoneError)?;
+        let cached = tags
+            .filter(tag.eq(rslug))
+            .first::<Tag>(&mut self.conn()?)
+            .optional()?;
+        if let Some(t) = cached {
+            let ids: Vec<String> = serde_json::from_str(&t.refs)?;
+            if !ids.is_empty() {
+                trace!("Got {} questions from local cache...", rslug);
+                return Ok(ids);
+            }
+        }
+
+        let ids = parser::tags(
+            self.clone()
+                .0
+                .get_question_ids_by_tag(rslug)
+                .await?
+                .json()
+                .await?,
+        )
+        .ok_or(Error::NoneError)?;
+
+        // LeetCode answers an unknown tag with an empty list.
+        if !ids.is_empty() {
             let t = Tag {
                 r#tag: rslug.to_string(),
                 r#refs: serde_json::to_string(&ids)?,
             };
-
-            diesel::insert_into(tags)
-                .values(&t)
-                .execute(&mut self.conn()?)?;
+            let mut c = self.conn()?;
+            diesel::delete(tags.filter(tag.eq(rslug))).execute(&mut c)?;
+            diesel::insert_into(tags).values(&t).execute(&mut c)?;
         }
 
         Ok(ids)
@@ -322,18 +352,20 @@ impl Cache {
         Ok((json, [url, conf.sys.urls.problem(&p.slug)]))
     }
 
-    /// TODO: The real delay
-    async fn recur_verify(&self, rid: String) -> Result<VerifyResult, Error> {
-        use std::time::Duration;
-
+    /// Poll the judge until it has a verdict for `rid`
+    async fn recur_verify(&self, rid: &str) -> Result<VerifyResult, Error> {
         trace!("Run verify recursion...");
-        std::thread::sleep(Duration::from_micros(3000));
-
-        let json: VerifyResult = self
-            .resp_to_json(self.clone().0.verify_result(rid.clone()).await?)
-            .await?;
-
-        Ok(json)
+        let mut delay = VERIFY_DELAY;
+        loop {
+            tokio::time::sleep(delay).await;
+            let res: VerifyResult = self
+                .resp_to_json(self.clone().0.verify_result(rid.to_string()).await?)
+                .await?;
+            if res.state == "SUCCESS" {
+                return Ok(res);
+            }
+            delay = (delay * 2).min(VERIFY_MAX_DELAY);
+        }
     }
 
     /// Exec problem filter —— Test or Submit
@@ -373,13 +405,19 @@ impl Cache {
             return Err(Error::CookieError);
         }
 
-        let mut res: VerifyResult = VerifyResult::default();
-        while res.state != "SUCCESS" {
-            res = match run {
-                Run::Test => self.recur_verify(run_res.interpret_id.clone()).await?,
-                Run::Submit => self.recur_verify(run_res.submission_id.to_string()).await?,
-            };
-        }
+        let rid = match run {
+            Run::Test => run_res.interpret_id,
+            Run::Submit => run_res.submission_id.to_string(),
+        };
+        let mut res = tokio::time::timeout(VERIFY_TIMEOUT, self.recur_verify(&rid))
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "LeetCode returned no verdict within {} seconds, \
+                     the code was sent and may still be judged: {refer}",
+                    VERIFY_TIMEOUT.as_secs()
+                )
+            })??;
         trace!("Recur verify result {:#?}", res);
 
         res.name = json.get("name").ok_or(Error::NoneError)?.to_string();
@@ -390,11 +428,9 @@ impl Cache {
 
     /// New cache
     pub fn new() -> Result<Self, Error> {
-        let conf = Config::locate()?;
-        let mut c = conn(conf.storage.cache()?);
-        diesel::sql_query(CREATE_PROBLEMS_IF_NOT_EXISTS).execute(&mut c)?;
-        diesel::sql_query(CREATE_TAGS_IF_NOT_EXISTS).execute(&mut c)?;
+        let cache = Cache(LeetCode::new()?);
+        cache.conn()?;
 
-        Ok(Cache(LeetCode::new()?))
+        Ok(cache)
     }
 }
