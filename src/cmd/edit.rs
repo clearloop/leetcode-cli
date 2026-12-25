@@ -48,7 +48,7 @@ impl EditArgs {
         // condition language
         if let Some(ref lang) = self.lang {
             conf.code.lang = lang.clone();
-            conf.sync()?;
+            crate::Config::persist_lang(lang)?;
         }
 
         let lang = &conf.code.lang;

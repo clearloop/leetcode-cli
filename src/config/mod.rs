@@ -62,6 +62,19 @@ impl Config {
         Ok(dir)
     }
 
+    /// Set `code.lang` in `leetcode.toml`, leaving the rest of the file as the
+    /// user wrote it. Environment overrides never reach the file.
+    pub fn persist_lang(lang: &str) -> Result<()> {
+        let path = Self::root()?.join("leetcode.toml");
+        let mut doc = fs::read_to_string(&path)?
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))?;
+        doc["code"]["lang"] = toml_edit::value(lang);
+        fs::write(path, doc.to_string())?;
+
+        Ok(())
+    }
+
     /// Sync new config to config.toml
     pub fn sync(&self) -> Result<()> {
         let home = dirs::home_dir().ok_or(Error::NoneError)?;
