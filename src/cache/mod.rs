@@ -101,9 +101,29 @@ impl Cache {
             parser::problem(&mut ps, json).ok_or(Error::NoneError)?;
         }
 
-        diesel::replace_into(problems)
-            .values(&ps)
-            .execute(&mut self.conn()?)?;
+        // `desc` is absent from the update: the list API does not return it, and
+        // the row may hold one that `get_question` has already downloaded.
+        self.conn()?.transaction::<_, Error, _>(|c| {
+            for p in &ps {
+                diesel::insert_into(problems)
+                    .values(p)
+                    .on_conflict(id)
+                    .do_update()
+                    .set((
+                        category.eq(&p.category),
+                        fid.eq(p.fid),
+                        level.eq(p.level),
+                        locked.eq(p.locked),
+                        name.eq(&p.name),
+                        percent.eq(p.percent),
+                        slug.eq(&p.slug),
+                        starred.eq(p.starred),
+                        status.eq(&p.status),
+                    ))
+                    .execute(c)?;
+            }
+            Ok(())
+        })?;
 
         Ok(ps)
     }
