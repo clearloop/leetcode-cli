@@ -30,7 +30,11 @@ pub fn problem(problems: &mut Vec<Problem>, v: Value) -> Option<()> {
             level: p.get("difficulty")?.as_object()?.get("level")?.as_i64()? as i32,
             locked: p.get("paid_only")?.as_bool()?,
             name: stat.get("question__title")?.as_str()?.to_string(),
-            percent: total_acs / total_submitted * 100.0,
+            percent: if total_submitted > 0.0 {
+                total_acs / total_submitted * 100.0
+            } else {
+                0.0
+            },
             slug: stat.get("question__title_slug")?.as_str()?.to_string(),
             starred: p.get("is_favor")?.as_bool()?,
             status: p.get("status")?.as_str().unwrap_or("Null").to_string(),
