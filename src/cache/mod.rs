@@ -226,31 +226,37 @@ impl Cache {
 
     pub async fn get_tagged_questions(self, rslug: &str) -> Result<Vec<String>, Error> {
         trace!("Geting {} questions...", rslug);
-        let ids: Vec<String>;
-        let rtag = tags
-            .filter(tag.eq(rslug.to_string()))
-            .first::<Tag>(&mut self.conn()?);
-        if let Ok(t) = rtag {
-            trace!("Got {} questions from local cache...", rslug);
-            ids = serde_json::from_str(&t.refs)?;
-        } else {
-            ids = parser::tags(
-                self.clone()
-                    .0
-                    .get_question_ids_by_tag(rslug)
-                    .await?
-                    .json()
-                    .await?,
-            )
-            .ok_or(Error::NoneError)?;
+        let cached = tags
+            .filter(tag.eq(rslug))
+            .first::<Tag>(&mut self.conn()?)
+            .optional()?;
+        if let Some(t) = cached {
+            let ids: Vec<String> = serde_json::from_str(&t.refs)?;
+            if !ids.is_empty() {
+                trace!("Got {} questions from local cache...", rslug);
+                return Ok(ids);
+            }
+        }
+
+        let ids = parser::tags(
+            self.clone()
+                .0
+                .get_question_ids_by_tag(rslug)
+                .await?
+                .json()
+                .await?,
+        )
+        .ok_or(Error::NoneError)?;
+
+        // LeetCode answers an unknown tag with an empty list.
+        if !ids.is_empty() {
             let t = Tag {
                 r#tag: rslug.to_string(),
                 r#refs: serde_json::to_string(&ids)?,
             };
-
-            diesel::insert_into(tags)
-                .values(&t)
-                .execute(&mut self.conn()?)?;
+            let mut c = self.conn()?;
+            diesel::delete(tags.filter(tag.eq(rslug))).execute(&mut c)?;
+            diesel::insert_into(tags).values(&t).execute(&mut c)?;
         }
 
         Ok(ids)
