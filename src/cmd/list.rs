@@ -3,7 +3,7 @@ use crate::{cache::Cache, err::Error, helper::Digit};
 use clap::Args;
 
 static CATEGORY_HELP: &str = r#"Filter problems by category name
-[algorithms, database, shell, concurrency]
+[algorithms, database, shell, concurrency, javascript]
 "#;
 
 static QUERY_HELP: &str = r#"Filter questions by conditions:

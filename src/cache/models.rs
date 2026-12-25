@@ -33,6 +33,14 @@ pub struct Problem {
 }
 
 impl Problem {
+    /// Refuse the categories whose questions can't be picked, edited or judged
+    pub fn ensure_supported(&self) -> crate::Result<()> {
+        if matches!(self.category.as_str(), "database" | "shell") {
+            return Err(anyhow::anyhow!("No support for database and shell questions yet").into());
+        }
+        Ok(())
+    }
+
     fn display_level(&self) -> &str {
         match self.level {
             1 => "Easy",

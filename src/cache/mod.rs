@@ -138,9 +138,7 @@ impl Cache {
     /// Get problem
     pub fn get_problem(&self, rfid: i32) -> Result<Problem, Error> {
         let p: Problem = problems.filter(fid.eq(rfid)).first(&mut self.conn()?)?;
-        if p.category != "algorithms" {
-            return Err(anyhow!("No support for database and shell questions yet").into());
-        }
+        p.ensure_supported()?;
 
         Ok(p)
     }
@@ -150,9 +148,7 @@ impl Cache {
         let p: Problem = problems
             .filter(name.eq(problem_name))
             .first(&mut self.conn()?)?;
-        if p.category != "algorithms" {
-            return Err(anyhow!("No support for database and shell questions yet").into());
-        }
+        p.ensure_supported()?;
         Ok(p.fid)
     }
 
@@ -193,9 +189,7 @@ impl Cache {
             "is on the run...".dimmed()
         );
 
-        if target.category != "algorithms" {
-            return Err(anyhow!("No support for database and shell questions yet").into());
-        }
+        target.ensure_supported()?;
 
         let mut rdesc = Question::default();
         if !target.desc.is_empty() {
